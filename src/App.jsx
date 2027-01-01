@@ -1,19 +1,17 @@
 
 import { useEffect, useState } from "react";
-import { GoogleGenAI } from "@google/genai";
+
 import "./App.css";
 
 function App() {
-  // Gemini AI
-  const ai = new GoogleGenAI({
-    apiKey: import.meta.env.VITE_GEMINI_API_KEY,
-  });
-
-  // LocalStorage se jobs load karo
+  // Load jobs from LocalStorage
   const [jobs, setJobs] = useState(() => {
-    const savedJobs = localStorage.getItem("jobs");
-
-    return savedJobs ? JSON.parse(savedJobs) : [];
+    try {
+      const savedJobs = localStorage.getItem("jobs");
+      return savedJobs ? JSON.parse(savedJobs) : [];
+    } catch {
+      return [];
+    }
   });
 
   const [showForm, setShowForm] = useState(false);
@@ -28,14 +26,14 @@ function App() {
 
   // AI states
   const [aiLoading, setAiLoading] = useState(false);
-const [aiResult, setAiResult] = useState(null);
+  const [aiResult, setAiResult] = useState(null);
 
-  // Jobs ko LocalStorage mein save karo
+  // Save jobs
   useEffect(() => {
     localStorage.setItem("jobs", JSON.stringify(jobs));
   }, [jobs]);
 
-  // Input change
+  // Handle input changes
   const handleChange = (e) => {
     setFormData({
       ...formData,
@@ -52,7 +50,7 @@ const [aiResult, setAiResult] = useState(null);
       ...formData,
     };
 
-    setJobs([...jobs, newJob]);
+    setJobs((previousJobs) => [...previousJobs, newJob]);
 
     setFormData({
       company: "",
@@ -62,45 +60,39 @@ const [aiResult, setAiResult] = useState(null);
       description: "",
     });
 
+    setAiResult(null);
     setShowForm(false);
   };
 
-  // Update status
+  // Update job status
   const updateStatus = (id, newStatus) => {
-    setJobs(
-      jobs.map((job) =>
-        job.id === id
-          ? { ...job, status: newStatus }
-          : job
-      )
+    setJobs((previousJobs) =>
+      previousJobs.map((job) =>
+        job.id === id ? { ...job, status: newStatus } : job,
+      ),
     );
   };
 
   // Delete job
   const deleteJob = (id) => {
-    setJobs(
-      jobs.filter((job) => job.id !== id)
-    );
+    setJobs((previousJobs) => previousJobs.filter((job) => job.id !== id));
   };
 
- 
   // AI JOB ANALYSIS
+  const analyzeJob = async () => {
+    if (!formData.description.trim()) {
+      alert("Please paste a job description first.");
+      return;
+    }
 
-const analyzeJob = async () => {
-  if (!formData.description.trim()) {
-    alert("Please paste a job description first.");
-    return;
-  }
+    try {
+      setAiLoading(true);
+      setAiResult(null);
 
-  try {
-    setAiLoading(true);
-    setAiResult(null);
-
-    const prompt = `
+      const prompt = `
 Analyze this job description and return ONLY valid JSON.
 
-Do not use markdown.
-Do not use code fences.
+Do not use markdown or code fences.
 
 Use exactly this structure:
 
@@ -116,41 +108,46 @@ Job Description:
 ${formData.description}
 `;
 
-    const response = await ai.models.generateContent({
-      model: "gemini-3.6-flash",
-      contents: prompt,
-    });
+      // Send request to our backend
+      const response = await fetch("/api/generate", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ prompt }),
+      });
 
-    const text = response.text
-      .replace(/```json/g, "")
-      .replace(/```/g, "")
-      .trim();
+      const data = await response.json();
 
-    const result = JSON.parse(text);
+      if (!response.ok) {
+        throw new Error(data.error || "AI analysis failed");
+      }
 
-    setAiResult(result);
+      // Read AI response
+      const text = data.result
+        .replace(/```json/g, "")
+        .replace(/```/g, "")
+        .trim();
 
-  } catch (error) {
-    console.error("Gemini API Error:", error);
+      const result = JSON.parse(text);
 
-    alert(
-      "AI analysis failed. Please try again."
-    );
-  } finally {
-    setAiLoading(false);
-  }
-};
+      setAiResult(result);
+    } catch (error) {
+      console.error("AI Analysis Error:", error);
+      alert(error.message || "AI analysis failed. Please try again.");
+    } finally {
+      setAiLoading(false);
+    }
+  };
+
   return (
     <div className="app">
 
       {/* Navbar */}
       <nav className="navbar">
-        <h1> AI Job Tracker</h1>
+        <h1>AI Job Tracker</h1>
 
-        <button
-          className="add-btn"
-          onClick={() => setShowForm(true)}
-        >
+        <button className="add-btn" onClick={() => setShowForm(true)}>
           + Add Job
         </button>
       </nav>
@@ -169,35 +166,17 @@ ${formData.description}
           </div>
 
           <div className="card">
-            <h3>
-              {
-                jobs.filter(
-                  (job) => job.status === "Interview"
-                ).length
-              }
-            </h3>
+            <h3>{jobs.filter((job) => job.status === "Interview").length}</h3>
             <p>Interviews</p>
           </div>
 
           <div className="card">
-            <h3>
-              {
-                jobs.filter(
-                  (job) => job.status === "Selected"
-                ).length
-              }
-            </h3>
+            <h3>{jobs.filter((job) => job.status === "Selected").length}</h3>
             <p>Selected</p>
           </div>
 
           <div className="card">
-            <h3>
-              {
-                jobs.filter(
-                  (job) => job.status === "Rejected"
-                ).length
-              }
-            </h3>
+            <h3>{jobs.filter((job) => job.status === "Rejected").length}</h3>
             <p>Rejected</p>
           </div>
 
@@ -205,11 +184,7 @@ ${formData.description}
 
         {/* Add Job Form */}
         {showForm && (
-          <form
-            className="job-form"
-            onSubmit={handleSubmit}
-          >
-
+          <form className="job-form" onSubmit={handleSubmit}>
             <h2>Add New Job</h2>
 
             <input
@@ -264,92 +239,72 @@ ${formData.description}
               onClick={analyzeJob}
               disabled={aiLoading}
             >
-              {aiLoading
-                ? "🤖 Analyzing..."
-                : "🤖 Analyze with AI"}
+              {aiLoading ? "🤖 Analyzing..." : "🤖 Analyze with AI"}
             </button>
 
-           {aiResult && (
-  <div className="ai-result">
+            {/* AI Result */}
+            {aiResult && (
+              <div className="ai-result">
+                <h2>AI Job Analysis</h2>
 
-    <h2>AI Job Analysis</h2>
+                <div className="ai-card">
+                  <h3>Required Skills</h3>
 
-    {/* Skills */}
-    <div className="ai-card">
-      <h3> Required Skills</h3>
+                  <div className="skill-list">
+                    {aiResult.skills.map((skill, index) => (
+                      <span key={index}>{skill}</span>
+                    ))}
+                  </div>
+                </div>
 
-      <div className="skill-list">
-        {aiResult.skills.map((skill, index) => (
-          <span key={index}>
-            {skill}
-          </span>
-        ))}
-      </div>
-    </div>
+                <div className="ai-card">
+                  <h3>Important Keywords</h3>
 
-    {/* Keywords */}
-    <div className="ai-card">
-      <h3>Important Keywords</h3>
+                  <div className="skill-list">
+                    {aiResult.keywords.map((keyword, index) => (
+                      <span key={index}>{keyword}</span>
+                    ))}
+                  </div>
+                </div>
 
-      <div className="skill-list">
-        {aiResult.keywords.map((keyword, index) => (
-          <span key={index}>
-            {keyword}
-          </span>
-        ))}
-      </div>
-    </div>
+                <div className="ai-card">
+                  <h3>Experience Level</h3>
+                  <p>{aiResult.experienceLevel}</p>
+                </div>
 
-    {/* Experience */}
-    <div className="ai-card">
-      <h3>Experience Level</h3>
+                <div className="ai-card">
+                  <h3>💬 Interview Questions</h3>
 
-      <p>{aiResult.experienceLevel}</p>
-    </div>
+                  <ol>
+                    {aiResult.interviewQuestions.map((question, index) => (
+                      <li key={index}>{question}</li>
+                    ))}
+                  </ol>
+                </div>
 
-    {/* Interview Questions */}
-    <div className="ai-card">
-      <h3>💬 Interview Questions</h3>
+                <div className="ai-card">
+                  <h3>Preparation Roadmap</h3>
 
-      <ol>
-        {aiResult.interviewQuestions.map(
-          (question, index) => (
-            <li key={index}>
-              {question}
-            </li>
-          )
-        )}
-      </ol>
-    </div>
+                  <ol>
+                    {aiResult.roadmap.map((step, index) => (
+                      <li key={index}>{step}</li>
+                    ))}
+                  </ol>
+                </div>
+              </div>
+            )}
 
-    {/* Roadmap */}
-    <div className="ai-card">
-      <h3> Preparation Roadmap</h3>
-
-      <ol>
-        {aiResult.roadmap.map(
-          (step, index) => (
-            <li key={index}>
-              {step}
-            </li>
-          )
-        )}
-      </ol>
-    </div>
-
-  </div>
-)}
-
+            {/* Form Buttons */}
             <div className="form-buttons">
-
-              <button type="submit">
-                Save Job
-              </button>
+              <button type="submit">Save Job</button>
 
               <button
                 type="button"
                 className="cancel-btn"
-                onClick={() => setShowForm(false)}
+                onClick={() => {
+                  setShowForm(false);
+                  setAiResult(null);
+                }}
               >
                 Cancel
               </button>
@@ -367,29 +322,19 @@ ${formData.description}
           {jobs.length === 0 ? (
 
             <p className="empty">
-              No jobs added yet.
-              Click "+ Add Job" to get started.
+              No jobs added yet. Click "+ Add Job" to get started.
             </p>
 
           ) : (
 
             jobs.map((job) => (
-
-              <div
-                className="job-card"
-                key={job.id}
-              >
-
+              <div className="job-card" key={job.id}>
                 <div className="job-info">
 
                   <h3>{job.position}</h3>
 
                   <p>{job.company}</p>
-
-                  <small>
-                    Applied on: {job.date}
-                  </small>
-
+                  <small>Applied on: {job.date}</small>
                 </div>
 
                 <div className="job-actions">
@@ -398,39 +343,16 @@ ${formData.description}
                   <select
                     className="status-select"
                     value={job.status}
-                    onChange={(e) =>
-                      updateStatus(
-                        job.id,
-                        e.target.value
-                      )
-                    }
+                    onChange={(e) => updateStatus(job.id, e.target.value)}
                   >
-
-                    <option value="Applied">
-                      Applied
-                    </option>
-
-                    <option value="Interview">
-                      Interview
-                    </option>
-
-                    <option value="Selected">
-                      Selected
-                    </option>
-
-                    <option value="Rejected">
-                      Rejected
-                    </option>
-
+                    <option value="Applied">Applied</option>
+                    <option value="Interview">Interview</option>
+                    <option value="Selected">Selected</option>
+                    <option value="Rejected">Rejected</option>
                   </select>
 
                   {/* Delete */}
-                  <button
-                    className="delete"
-                    onClick={() =>
-                      deleteJob(job.id)
-                    }
-                  >
+                  <button className="delete" onClick={() => deleteJob(job.id)}>
                     Delete
                   </button>
 
